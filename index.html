@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>F.R.I.D.A.Y. Voice OS</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        body {
+            background-color: #000308;
+            color: #00f0ff;
+            height: 100dvh;
+            width: 100vw;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        .hud-frame {
+            position: fixed;
+            inset: 12px;
+            border: 1px solid rgba(0, 240, 255, 0.2);
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* Dynamischer, unregelmäßiger Kern */
+        #core-container {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #organic-core {
+            width: 120px;
+            height: 120px;
+            background: radial-gradient(circle, rgba(0,240,255,0.8) 0%, rgba(0,100,200,0.4) 70%, rgba(0,0,0,0) 100%);
+            border-radius: 50%;
+            box-shadow: 0 0 40px #00f0ff, inset 0 0 20px #ffffff;
+            transition: transform 0.1s ease, border-radius 0.2s ease, box-shadow 0.2s ease;
+            z-index: 2;
+        }
+
+        .spikes {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            border: 1px dashed rgba(0, 240, 255, 0.4);
+            animation: rotateGlow 20s linear infinite;
+            z-index: 1;
+        }
+
+        @keyframes rotateGlow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        /* Authentifizierungs-Overlay */
+        #auth-overlay {
+            position: absolute;
+            background: rgba(1, 12, 18, 0.95);
+            border: 1px solid #00f0ff;
+            padding: 30px;
+            width: 85%;
+            max-width: 420px;
+            text-align: center;
+            box-shadow: 0 0 35px rgba(0, 240, 255, 0.4);
+            z-index: 100;
+            backdrop-filter: blur(8px);
+            border-radius: 4px;
+        }
+
+        #auth-overlay h2 {
+            font-size: 16px;
+            margin-bottom: 15px;
+            color: #ffffff;
+            letter-spacing: 2px;
+        }
+
+        #auth-overlay p {
+            font-size: 13px;
+            margin-bottom: 20px;
+            color: rgba(215, 255, 255, 0.8);
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        input[type="password"] {
+            flex: 1;
+            background: rgba(0, 0, 0, 0.9);
+            border: 1px solid #00f0ff;
+            color: #fff;
+            padding: 12px;
+            outline: none;
+            font-family: monospace;
+            border-radius: 2px;
+        }
+
+        button {
+            background: rgba(0, 240, 255, 0.2);
+            border: 1px solid #00f0ff;
+            color: #00f0ff;
+            padding: 12px 20px;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-weight: bold;
+            transition: 0.2s;
+            border-radius: 2px;
+        }
+
+        button:hover {
+            background: #00f0ff;
+            color: #000;
+            box-shadow: 0 0 20px #00f0ff;
+        }
+
+        #locked-screen {
+            display: none;
+            color: #ff3333;
+            font-size: 18px;
+            text-align: center;
+            text-shadow: 0 0 10px #ff0000;
+        }
+
+        #status-text {
+            position: absolute;
+            bottom: 40px;
+            font-size: 12px;
+            letter-spacing: 3px;
+            color: rgba(0, 240, 255, 0.6);
+        }
+    </style>
+</head>
+<body onclick="wakeUpInteraction()">
+
+    <div class="hud-frame"></div>
+
+    <div id="auth-overlay">
+        <div id="auth-form">
+            <h2>AUTHENTIFIZIERUNG ERFORDERLICH</h2>
+            <p>Hallo Sir. Bitte geben Sie Ihren Groq API ein.</p>
+            <div class="input-group">
+                <input type="password" id="api-key-input" placeholder="gsk_...">
+                <button onclick="verifyKey()">Senden</button>
+            </div>
+        </div>
+        <div id="locked-screen">
+            SYSTEM LOCKED.<br>PROBIEREN SIE ES IN EINER STUNDE WIEDER.
+        </div>
+    </div>
+
+    <div id="core-container">
+        <div class="spikes"></div>
+        <div id="organic-core"></div>
+    </div>
+
+    <div id="status-text">SYSTEM BEREIT</div>
+
+    <script>
+        const organicCore = document.getElementById('organic-core');
+        const authOverlay = document.getElementById('auth-overlay');
+        const authForm = document.getElementById('auth-form');
+        const lockedScreen = document.getElementById('locked-screen');
+        const statusText = document.getElementById('status-text');
+
+        let apiKey = localStorage.getItem('friday_groq_key') || "";
+        let isLocked = localStorage.getItem('friday_locked') === "true";
+        let lockTime = parseInt(localStorage.getItem('friday_lock_time') || "0");
+
+        let synth = window.speechSynthesis;
+        let recognition = null;
+        let idleTimer = null;
+        let isSpeaking = false;
+        let selectedVoice = null;
+
+        window.onload = () => {
+            checkLockState();
+            initVoice();
+            if (isLocked) {
+                triggerLockedState();
+            } else if (apiKey) {
+                authOverlay.style.display = 'none';
+                statusText.innerText = "SAGEN SIE 'FRIDAY SYSTEM START'";
+            } else {
+                authOverlay.style.display = 'none';
+                statusText.innerText = "TIPPEN & 'FRIDAY SYSTEM START' SAGEN";
+            }
+        };
+
+        function checkLockState() {
+            if (isLocked) {
+                const now = Date.now();
+                if (now - lockTime > 3600000) {
+                    unlockSystem();
+                }
+            }
+        }
+
+        function unlockSystem() {
+            isLocked = false;
+            localStorage.setItem('friday_locked', "false");
+            lockedScreen.style.display = 'none';
+            authForm.style.display = 'block';
+        }
+
+        function triggerLockedState() {
+            isLocked = true;
+            localStorage.setItem('friday_locked', "true");
+            localStorage.setItem('friday_lock_time', Date.now().toString());
+            authOverlay.style.display = 'block';
+            authForm.style.display = 'none';
+            lockedScreen.style.display = 'block';
+            statusText.innerText = "LOCKED";
+        }
+
+        function initVoice() {
+            if ('speechSynthesis' in window) {
+                const updateVoices = () => {
+                    const voices = synth.getVoices();
+                    selectedVoice = voices.find(v => v.lang.includes("de") && (v.name.includes("Male") || v.name.includes("Daniel") || v.name.includes("Stefan"))) || voices.find(v => v.lang.includes("de")) || voices[0];
+                };
+                updateVoices();
+                if (synth.onvoiceschanged !== undefined) synth.onvoiceschanged = updateVoices;
+            }
+            initRecognition();
+        }
+
+        function initRecognition() {
+            if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                recognition = new SpeechRecognition();
+                recognition.lang = 'de-DE';
+                recognition.continuous = false;
+                recognition.interimResults = false;
+
+                recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript.toLowerCase();
+                    handleCommand(transcript);
+                };
+
+                recognition.onerror = () => {
+                    resetIdleTimer();
+                };
+
+                recognition.onend = () => {
+                    if (recognition) recognition.serviceRunning = false;
+                    if (!isSpeaking && authOverlay.style.display === 'none') {
+                        statusText.innerText = "BEREIT";
+                    }
+                };
+
+                trackingActivity();
+            }
+        }
+
+        function verifyKey() {
+            const inputKey = document.getElementById('api-key-input').value.trim();
+            if (!inputKey) return;
+
+            statusText.innerText = "PRÜFE SCHLÜSSEL...";
+            fetch("https://api.groq.com/openai/v1/chat/completions", {
+                method: "POST",
+                headers: { "Authorization": `Bearer ${inputKey}`, "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    model: "llama-3.3-70b-versatile",
+                    messages: [{ role: "user", content: "hi" }],
+                    max_tokens: 1
+                })
+            }).then(res => {
+                if (res.status === 200) {
+                    apiKey = inputKey;
+                    localStorage.setItem('friday_groq_key', apiKey);
+                    authOverlay.style.display = 'none';
+                    startFridayGreeting();
+                } else if (res.status === 401) {
+                    triggerLockedState();
+                } else {
+                    statusText.innerText = "FEHLER BEI AUTH";
+                    setTimeout(() => statusText.innerText = "BEREIT", 2000);
+                }
+            }).catch(() => {
+                statusText.innerText = "VERBINDUNGSFEHLER";
+                setTimeout(() => statusText.innerText = "BEREIT", 2000);
+            });
+        }
+
+        function startFridayGreeting() {
+            speak("Hallo Sir, wie kann ich Ihnen heute helfen?", () => {
+                startListening();
+            });
+        }
+
+        function wakeUpInteraction() {
+            if (isLocked) return;
+            if (authOverlay.style.display === 'none' && !isSpeaking && recognition && !recognition.serviceRunning) {
+                startListening();
+            }
+        }
+
+        function handleCommand(transcript) {
+            resetIdleTimer();
+
+            if (transcript.includes("friday system start")) {
+                if (!apiKey) {
+                    speak("Hallo Sir. Bitte geben Sie Ihren Groq A P I ein.", () => {
+                        authOverlay.style.display = 'block';
+                    });
+                } else {
+                    startFridayGreeting();
+                }
+                return;
+            }
+
+            if (statusText.innerText.includes("STANDBY")) {
+                if (transcript.includes("friday")) {
+                    speak("Ja, Sir?", () => startListening());
+                }
+                return;
+            }
+
+            if (apiKey && authOverlay.style.display === 'none') {
+                statusText.innerText = "SUCHE...";
+                fetchGroqReply(transcript);
+            }
+        }
+
+        async function fetchGroqReply(prompt) {
+            try {
+                const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${apiKey}`,
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        model: "llama-3.3-70b-versatile",
+                        messages: [
+                            { role: "system", content: "Du bist FRIDAY. Antworte präzise, natürlich auf Deutsch, fasse dich kurz und sprich den Nutzer mit 'Sir' an." },
+                            { role: "user", content: prompt }
+                        ],
+                        temperature: 0.7
+                    })
+                });
+
+                const data = await response.json();
+                if (data.error) throw new Error(data.error.message);
+
+                const reply = data.choices[0].message.content.trim();
+                speak(reply, () => {
+                    startListening();
+                });
+            } catch (err) {
+                speak("Entschuldigung Sir, ich konnte die Information nicht abrufen.", () => {
+                    startListening();
+                });
+            }
+        }
+
+        function speak(text, onEndCallback) {
+            if (!('speechSynthesis' in window)) return;
+            synth.cancel();
+            isSpeaking = true;
+            stopMorphing();
+
+            let utterance = new SpeechSynthesisUtterance(text);
+            if (selectedVoice) utterance.voice = selectedVoice;
+            utterance.rate = 0.95;
+            utterance.pitch = 0.9;
+
+            utterance.onstart = () => {
+                statusText.innerText = "SPRICHT...";
+                startOrganicMorphing();
+            };
+
+            utterance.onboundary = () => {
+                morphToAccent();
+            };
+
+            utterance.onend = () => {
+                isSpeaking = false;
+                statusText.innerText = "BEREIT";
+                stopMorphing();
+                if (onEndCallback) onEndCallback();
+            };
+
+            utterance.onerror = () => {
+                isSpeaking = false;
+                statusText.innerText = "BEREIT";
+                stopMorphing();
+            };
+
+            synth.speak(utterance);
+        }
+
+        function startListening() {
+            if (!recognition || isSpeaking || isLocked) return;
+            try {
+                recognition.start();
+                recognition.serviceRunning = true;
+                statusText.innerText = "HÖRE ZU...";
+            } catch (e) {}
+        }
+
+        let morphInterval = null;
+        function startOrganicMorphing() {
+            stopMorphing();
+            morphInterval = setInterval(() => {
+                const randomBorderRadius = `${40 + Math.random()*20}% ${60 - Math.random()*20}% ${70 - Math.random()*20}% ${30 + Math.random()*20}% / ${50 - Math.random()*20}% ${40 + Math.random()*20}% ${60 - Math.random()*20}% ${50 + Math.random()*20}%`;
+                const randomScale = 0.95 + Math.random()*0.3;
+                const randomShadow = `0 0 ${30 + Math.random()*30}px #00f0ff, inset 0 0 ${15 + Math.random()*15}px #ffffff`;
+                
+                organicCore.style.borderRadius = randomBorderRadius;
+                organicCore.style.transform = `scale(${randomScale})`;
+                organicCore.style.boxShadow = randomShadow;
+            }, 120);
+        }
+
+        function morphToAccent() {
+            organicCore.style.transform = `scale(${1.3 + Math.random()*0.2})`;
+            organicCore.style.boxShadow = "0 0 60px #00ffff, inset 0 0 30px #ffffff";
+            setTimeout(() => {
+                if (isSpeaking) {
+                    organicCore.style.transform = `scale(1.1)`;
+                }
+            }, 60);
+        }
+
+        function stopMorphing() {
+            clearInterval(morphInterval);
+            organicCore.style.borderRadius = "50%";
+            organicCore.style.transform = "scale(1)";
+            organicCore.style.boxShadow = "0 0 40px #00f0ff, inset 0 0 20px #ffffff";
+        }
+
+        function trackingActivity() {
+            resetIdleTimer();
+            ['mousemove', 'keydown', 'touchstart'].forEach(evt => document.addEventListener(evt, resetIdleTimer));
+        }
+
+        function resetIdleTimer() {
+            clearTimeout(idleTimer);
+            if (!isSpeaking && authOverlay.style.display === 'none' && !isLocked) {
+                idleTimer = setTimeout(() => {
+                    if (recognition && recognition.serviceRunning) {
+                        try { recognition.stop(); } catch(e){}
+                    }
+                    statusText.innerText = "STANDBY (SAGEN SIE 'FRIDAY')";
+                }, 60000);
+            }
+        }
+    </script>
+</body>
+</html>
